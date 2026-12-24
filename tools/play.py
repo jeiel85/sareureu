@@ -57,18 +57,22 @@ def written(words, xml=None):
 def said(xml=None): return re.findall(r'(?:text|content-desc)="([^"]+)"', xml or screen())
 def chosen(xml=None):
     """The tool in hand, as the screen marks it."""
-    xml = xml or screen(); return [m[1] for m in re.finditer(r'<node[^>]*content-desc="([^"]+)"[^>]*selected="true"', xml)]
+    # A thing chosen out of several is told to a screen reader as checked, not as selected (that is kept for tabs).
+    xml = xml or screen(); return [m[1] for m in re.finditer(r'<node[^>]*content-desc="([^"]+)"[^>]*checked="true"', xml)]
 def glass(xml=None):
     """The glass as the screen tells it: how many cells of sand, of stone and of water, and where it is on the screen."""
     xml = xml or screen()
     m = re.search(r'content-desc="(빈 유리|유리: 모래 (\d+), 돌 (\d+), 물 (\d+))"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
     if not m: return None
     return {"sand": int(m[2] or 0), "stone": int(m[3] or 0), "water": int(m[4] or 0), "box": tuple(int(m[k]) for k in (5, 6, 7, 8))}
+def written_down():
+    """The glass as the toy last wrote it down, letter for letter; nothing for a toy never played with (or the release build, whose files cannot be read)."""
+    m = re.search(r'name="glass">([^<]*)<', save()); return m[1].replace("&#10;", "") if m and m[1].startswith("1;") else None
 def kept():
-    """What the toy last wrote down, counted the same way: cells of sand, stone and water. A toy never played with has written nothing."""
-    m = re.search(r'name="glass">([^<]*)<', save())
-    if not m or not m[1].startswith("1;"): return None
-    runs = base64.b64decode(m[1][2:].replace("&#10;", "")); t = [0] * 16
+    """What the toy last wrote down, counted the way the screen counts: cells of sand, stone and water."""
+    w = written_down()
+    if not w: return None
+    runs = base64.b64decode(w[2:]); t = [0] * 16
     for i in range(0, len(runs), 2): t[runs[i + 1] & 15] += runs[i]
     return {"sand": sum(t[1:7]), "stone": t[7], "water": t[8], "cells": sum(t)}
 def sound(): return (re.search(r'name="sound" value="(\w+)"', save()) or [0, "true"])[1]
@@ -86,14 +90,18 @@ def at(fx, fy):
     x0, y0, x1, y1 = BOX; return int(x0 + (x1 - x0) * fx), int(y0 + (y1 - y0) * fy)
 def rub(a, b, ms=900): sh(f"input swipe {a[0]} {a[1]} {b[0]} {b[1]} {ms}")
 def hold(p, ms=900): rub(p, p, ms)
-def rests(seconds=14):
-    """Waits until the glass says the same twice running (nothing is falling any more), and gives what it says."""
-    end = time.time() + seconds; last = glass()
+def rests(seconds=25):
+    """Waits until everything in the glass has come to rest, and gives what the screen says then.
+    Counting cells cannot tell falling from lying still. The toy writes the glass down when it has come to rest: so it is at rest once what is written down
+    has stayed the same for a moment and counts the same as the screen. The release build's files cannot be read: there, a few seconds are waited."""
+    def same(a, b): return a and b and (a["sand"], a["stone"], a["water"]) == (b["sand"], b["stone"], b["water"])
+    if not PKG.endswith(".debug"): time.sleep(8); return glass()
+    end = time.time() + seconds; last = written_down()
     while time.time() < end:
-        time.sleep(1.2); now = glass()
-        if now and last and (now["sand"], now["stone"], now["water"]) == (last["sand"], last["stone"], last["water"]): return now
+        time.sleep(1.5); now = written_down(); g = glass()
+        if now and now == last and same(g, kept()): return g
         last = now
-    return last
+    return glass()
 
 adb("install", "-r", DEBUG)
 sh("settings put global hide_error_dialogs 1")  # dialogs about other apps of the emulator would cover the toy
@@ -136,8 +144,9 @@ check(e["stone"] < d["stone"] and e["sand"] <= d["sand"] and e["water"] <= d["wa
 check(lambda: (lambda k: k and (k["sand"], k["stone"], k["water"]) == (e["sand"], e["stone"], e["water"]))(kept()), f"and the save agrees: {kept()}")
 
 # Turned over: nothing is lost, and nothing is added.
-tap(find("뒤집기")); time.sleep(1.2); shot("6-turned"); f = rests(25)
+upright = written_down(); tap(find("뒤집기")); time.sleep(1.2); shot("6-turned"); f = rests(30)
 check((f["sand"], f["stone"], f["water"]) == (e["sand"], e["stone"], e["water"]), f"turned over, the same things are in it: {e} -> {f}")
+check(lambda: written_down() not in (None, upright), "and the glass as it lies now is written down, not the one from before the turn")
 
 # Closed and opened again, the glass is as it was left; the tool in hand is the first again or the one left, but there is one.
 xml = start(); g = glass(xml); check((g["sand"], g["stone"], g["water"]) == (f["sand"], f["stone"], f["water"]), f"closed and opened again, it is the same glass: {g}")
@@ -173,8 +182,9 @@ sh("settings put system font_scale 1.0")
 
 # The release build: the shrunk app starts, pours, and keeps its glass.
 adb("uninstall", PKG); adb("install", "-r", RELEASE); PKG = "com.jeiel85.sareureu"
-xml = start(fresh=True); BOX = glass(xml)["box"]; hold(at(.5, .2), 1200); r = rests(); shot("9-release")
-check(r["sand"] > 60, f"the release build pours: {r}"); xml = start(); check(glass(xml)["sand"] == r["sand"], "and keeps its glass")
+xml = start(); BOX = glass(xml)["box"]; hold(at(.5, .2), 1200); r = rests(); shot("9-release")  # newly installed, it has nothing written down (and its files cannot be reached to make sure)
+check(r["sand"] > 60, f"the release build pours: {r}"); sh("input keyevent 3"); time.sleep(2)  # left by the home button, it writes its glass down
+xml = start(); check(glass(xml)["sand"] == r["sand"], "and keeps its glass")
 log = adb("logcat", "-d", "-t", "3000"); bad = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or ("AndroidRuntime" in l and "sareureu" in l)]
 check(not bad, f"nothing crashed: {bad[:3]}")
 print("all good", flush=True)

@@ -81,7 +81,8 @@ class Sound(context: Context) : Sounds {
     /** A sound that goes round and round is begun, made as loud as asked, or stopped; gives what is playing now (0: nothing). */
     private fun level(id: Int?, playing: Int, volume: Float): Int {
         if (!on || away || id == null || volume < .004f) { if (playing != 0) pool.stop(playing); return 0 }
-        if (playing == 0) return pool.play(id, volume, volume, 1, -1, 1f)
+        // Above the short sounds, so that a run of those never takes the place of this one, which would then be silent while still counted as playing.
+        if (playing == 0) return pool.play(id, volume, volume, 2, -1, 1f)
         pool.setVolume(playing, volume, volume); return playing
     }
     private fun play(id: Int?, volume: Float) { if (on && !away && id != null) pool.play(id, volume, volume, 1, 0, 1f) }

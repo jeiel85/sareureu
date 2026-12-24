@@ -96,10 +96,13 @@ class MainActivity : ComponentActivity() {
 /** The tools: the six sands, stone and water are the kinds the glass knows (1..8); the broom is no kind of thing. */
 private const val BROOM = 9
 private val NAMES = listOf("", "산호색 모래", "호박색 모래", "노란 모래", "민트색 모래", "하늘색 모래", "하얀 모래", "돌", "물", "빗자루")
-/** Seconds a tick of the glass takes, seconds the glass takes to be turned over, and how many cells apart a moving finger leaves its marks. */
+/**
+ * Seconds a tick of the glass takes, seconds the glass takes to be turned over, and how many cells apart a moving finger leaves its marks:
+ * not more than one, so that the marks of a line of stone touch along their sides and nothing can run through between two of them.
+ */
 private const val TICK = 1f / 60
 private const val TURN = .7f
-private const val STRIDE = 1.5f
+private const val STRIDE = 1f
 
 /**
  * The whole toy: a glass to pour into, the tools under it (beside it in a wide window), and three things to do: turn it over, empty it, sound on or off.
@@ -144,12 +147,17 @@ internal fun Table(glass: Glass, sound: Sounds, soundOn: Boolean, setSound: () -
             var changed = false
             if (angle > 0f) {
                 // While it is being turned nothing falls and no finger reaches in; at the end of the turn the things in it are where the turn has brought them.
-                hands.clear(); before.clear(); gone.clear()
+                // A finger that stays down through the turn begins anew after it; one lifted during it leaves no mark.
+                hands.keys.removeAll(gone); gone.clear(); before.clear(); owed = 0f
                 val next = angle + dt / TURN * 180f
                 if (next >= 180f) { glass.turn(); angle = 0f; changed = true } else angle = next
             } else {
+                // Fingers leave their marks once for the ticks that are due, not once a frame: a screen that draws twice as often does not pour twice as much.
+                owed += dt; var due = 0
+                while (owed >= TICK && due < 3) { owed -= TICK; due++ }
+                if (owed >= TICK) owed = 0f
                 before.keys.retainAll(hands.keys)
-                for ((id, at) in hands) {
+                if (due > 0) for ((id, at) in hands) {
                     val to = Offset((at.x - view[0]) / view[2], (at.y - view[1]) / view[2]); val from = before[id]
                     if (from == null) when (tool) { STONE -> sound.stone(); BROOM -> sound.sweep() }
                     val start = from ?: to; val steps = ceil(max(abs(to.x - start.x), abs(to.y - start.y)) / STRIDE).toInt().coerceIn(1, 200)
@@ -160,10 +168,8 @@ internal fun Table(glass: Glass, sound: Sounds, soundOn: Boolean, setSound: () -
                     }
                     before[id] = to
                 }
-                hands.keys.removeAll(gone); gone.clear()
-                owed += dt; var ticks = 0
-                while (owed >= TICK && ticks < 3) { if (glass.step()) changed = true; owed -= TICK; ticks++ }
-                if (owed >= TICK) owed = 0f
+                if (due > 0) { hands.keys.removeAll(gone); gone.clear() }
+                repeat(due) { if (glass.step()) changed = true }
             }
             // How loud: by how much is moving, eased so that it swells and dies away.
             val turning = angle > 0f; val ease = (dt * 10f).coerceAtMost(1f)
@@ -196,18 +202,21 @@ internal fun Table(glass: Glass, sound: Sounds, soundOn: Boolean, setSound: () -
                     Modifier.fillMaxSize()
                         .semantics { contentDescription = if (bare) "빈 유리" else "유리: 모래 ${(1..SANDS).sumOf { held[it] }}, 돌 ${held[STONE]}, 물 ${held[WATER]}" }
                         .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    for (c in event.changes) {
-                                        val id = c.id.value
-                                        // A finger lifted before any frame saw it stays for one frame more, so that a quick tap is not lost.
-                                        if (c.pressed) hands[id] = c.position else if (id in before) hands.remove(id) else if (id in hands) gone += id
-                                        c.consume()
+                            // If this stops being asked (the window is laid out anew, upright or on its side, under a finger), no finger is left behind as if still down.
+                            try {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        for (c in event.changes) {
+                                            val id = c.id.value
+                                            // A finger lifted before any frame saw it stays for one frame more, so that a quick tap is not lost.
+                                            if (c.pressed) hands[id] = c.position else if (id in before) hands.remove(id) else if (id in hands) gone += id
+                                            c.consume()
+                                        }
+                                        if (hands.isNotEmpty()) { awake = true; touched = true }
                                     }
-                                    if (hands.isNotEmpty()) { awake = true; touched = true }
                                 }
-                            }
+                            } finally { hands.clear(); gone.clear() }
                         },
                 ) {
                     val rim = 9.dp.toPx()
