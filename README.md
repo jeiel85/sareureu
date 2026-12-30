@@ -1,6 +1,14 @@
-# 사르르 (가칭)
+<img src="docs/icon.webp" width="112" align="right" alt="사르르 아이콘">
+
+# 사르르 — 색 모래 장난감
 
 유리 액자 안에 색 모래를 붓고, 돌을 놓고, 물을 흘려 보는 모래 장난감입니다. 이기고 지는 것도 끝도 없습니다. 시간 제한·광고·결제가 없습니다.
+
+**[소개 페이지](https://jeiel85.github.io/sareureu/)**
+
+| 영어 이름 | 장르 | 기기 | 기술 | 상태 |
+|---|---|---|---|---|
+| Sareureu | 색 모래 장난감 | Android 8.0 이상 | Kotlin · Jetpack Compose | 소스 공개, Play 배포 미정 |
 
 - 패키지: `com.jeiel85.sareureu` (디버그는 `.debug`)
 - 이름은 가칭입니다. Play 배포는 정해지지 않았습니다. 저장소는 공개입니다.
